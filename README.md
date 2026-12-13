@@ -1,30 +1,30 @@
 # Images-to-PDF
 
-一键把文件夹里的图片合并成多页 PDF。Windows 版基于 IrfanView `/multipdf`；Linux 版自带 PDF 写出器，**JPEG/PNG 字节直通、零重编码**。
+一键把文件夹里的图片合并成多页 PDF。
 
-Turn image folders into multi-page PDFs. The Windows build drives IrfanView's `/multipdf`; the Linux build writes the PDF itself and embeds JPEG/PNG bytes as-is, with no re-encoding at all.
+Windows 版基于 IrfanView 的 `/multipdf` 命令行；Linux 版自带 PDF 写出器，**JPEG/PNG 字节直通、零重编码**。
 
-## Features / 功能特性
+## 功能特性
 
 - 📁 **一拖一按** — 拖入图片文件夹，按 Enter 自动转换
 - 🗂️ **批量模式** — 拖入含多个子文件夹的父文件夹（如剧集），每个子文件夹各生成一个 PDF
 - ♻️ **持续运行** — 处理完一个文件夹窗口不关闭，可继续拖入下一个
-- 🛡️ **容错** — 单个文件夹失败不中断其余处理
+- 🛡️ **容错** — 单个文件夹失败不中断其余处理，并打印失败原因
 - 🔢 **自然排序** — `2.jpg` 排在 `10.jpg` 之前
 - ⚡ **并行处理** — 批量转换多线程并行（Windows 默认 16，Linux 默认 `min(8, CPU 数)`）
-- 📊 **TUI 进度网格** — 实时方格进度 + 百分比 + ETA 预估
+- 📊 **进度网格** — 实时方格进度 + 百分比 + ETA 预估
 - 🗜️ **体积可控** — Windows 版自动把 PDF 插件切到 JPEG 压缩（**1.1 倍**，IrfanView 默认 Flate 会膨胀 **4~17 倍**）；Linux 版直接嵌入原始字节（**1.00 倍**，画质零损失）
 - 🔧 **智能探测** — 5 种策略自动定位 IrfanView
 - 📦 **便携模式** — 免安装 IrfanView，自动下载官方包到临时缓存（退出即清）
 - 🧯 **不吞错误** — 输出重定向到管道/日志时也不因 emoji 崩溃；临时文件在超时后同样会清理
 
-## Supported formats / 支持格式
+## 支持格式
 
 `jpg` `jpeg` `png` `bmp` `tif` `tiff` `gif` `webp` `jfif` `avif` `heic`
 
 Linux 版对 **JPEG / PNG** 完全零重编码（纯标准库即可）；其余格式用 Pillow 转 8 位 PNG 后同样按直通嵌入。**EXIF 方向、DPI、RGBA 透明通道**都会被正确保留。
 
-## Requirements / 环境要求
+## 环境要求
 
 **Windows 版：**
 
@@ -37,7 +37,7 @@ Linux 版对 **JPEG / PNG** 完全零重编码（纯标准库即可）；其余�
 - **Linux / macOS** + **Python 3.7+**
 - **Pillow 可选** — 只处理 JPEG/PNG 时完全不需要；装了才能读 WebP/BMP/TIFF/GIF/AVIF 等
 
-## Quick Start / 快速开始
+## 快速开始
 
 **Windows：**
 
@@ -63,11 +63,13 @@ python3 folder_to_pdf_linux.py ~/漫画/第01卷
 
 不带参数运行则进入交互模式：把图片文件夹拖进窗口（或粘贴路径），按 **Enter** 开始；两版行为一致。
 
-## Usage / 使用方法
+## 使用方法
 
 **单文件夹** — 拖入含图片的文件夹 → 生成同名 PDF。
 
-**批量模式** — 拖入含子文件夹的父文件夹 → 每个子文件夹各生成一个 PDF，实时显示进度网格：
+**批量模式** — 拖入含子文件夹的父文件夹 → 每个子文件夹各生成一个 PDF，实时显示进度网格。
+
+Windows 版长这样：
 
 ```
 检测到 80 个子文件夹，开始批量处理...
@@ -75,7 +77,14 @@ python3 folder_to_pdf_linux.py ~/漫画/第01卷
 ✅ ✅ ✅ ✅ ✅ ✅ ✅ ✅
 ✅ ✅ ❌ ✅ ✅ ✅ ✅ ✅
 ⏳ ⏳ ⏳ ⏳ ⏳ ⏳ ⏳ ⏳
-批量处理完成：成功 78 个，失败 2 个。
+✓ 批量处理完成：成功 78 个，失败 2 个。
+```
+
+Linux 版把网格换成了带编号的行内进度条：
+
+```
+进度 ████████████████████████ 100%  (3/3)  ✅3  ❌0  剩余 00:00
+  ✅01  ✅02  ✅03
 ```
 
 **连续处理** — 窗口不关闭，可继续拖入下一个文件夹；输入 `exit`/`q`、`Ctrl+C` 或关闭窗口退出。
@@ -105,7 +114,7 @@ python3 folder_to_pdf_linux.py ~/图 -j 4                 # 批量并发数
 | `a4` | 等比缩放居中放进 A4 | 统一纸张，适合打印装订 |
 | `raw` | 1 像素 = 1 pt | 需要精确像素定位时 |
 
-## PDF 体积 / Output Size
+## PDF 体积
 
 ### Windows 版（IrfanView 插件）
 
@@ -145,14 +154,14 @@ Linux 版**完全不重新编码**，输出体积约等于源图之和（实测 
 速度参考（本机实测）：60 张 1200×1700 JPEG（27 MB）合成耗时 **0.07 秒**；
 20 张 1000×1400 RGBA PNG（108 MB）耗时 **3.1 秒**。
 
-## Configuration / 配置
+## 配置
 
 **Windows 版** — 编辑 `folder_to_pdf.py` 顶部常量：
 
 ```python
 OUTPUT_DIR = Path.home() / "Desktop" / "PDF_Output"  # 输出目录（默认桌面，可改）
 MAX_WORKERS = 16                  # 批量并行线程数（默认 16）
-GRID_WIDTH = 8                    # TUI 网格每行方格数
+GRID_WIDTH = 8                    # 进度网格每行方格数
 PDF_COMPRESSION = 2               # PDF 压缩：1=Flate 2=q95 3=q80 4=q65 5=q40
 PDF_INI_DIR = Path(__file__).parent / ".irfanview_ini"   # IrfanView 配置目录
 CMD_LENGTH_LIMIT = 3800           # 命令行超过此长度就改用临时文件列表
@@ -171,7 +180,7 @@ GRID_WIDTH = 8                            # 进度网格每行方格数
 PAGE_MODE = "dpi"                         # dpi / a4 / raw（--page 可覆盖）
 ```
 
-## Portable Mode / 便携模式
+## 便携模式
 
 `launcher.py` 自动从官方 `irfanview.info` 下载 IrfanView-64 便携包 + PDF 插件，解压到 `%TEMP%` 缓存后运行；**退出时自动清理缓存，不占磁盘**。
 
@@ -186,7 +195,7 @@ python launcher.py --cleanup     # 手动清理缓存
 - 仅从官方域名下载，已登记版本默认 SHA-256 校验；未登记版本需先补哈希或显式使用 `--no-verify`
 - 首次运行需联网（~30MB）；`folder_to_pdf.py` 则使用本机已装的 IrfanView
 
-## Tests / 测试
+## 测试
 
 ```bash
 python -m unittest test_folder_to_pdf -v   # 41 个测试（Windows 版）
@@ -194,9 +203,10 @@ python -m unittest test_linux -v           # 88 个测试（Linux 版）
 ```
 
 两个测试套件都不依赖 IrfanView，Linux / WSL 上同样可以运行（Windows 版的真实转换仍仅限 Windows）。
+
 Linux 版测试覆盖 PNG 解析/反过滤/alpha 拆分、JPEG EXIF、几何换算、PDF 结构、
 原子落盘、并发调度与 CLI 行为；需要 Pillow 的用例会自动跳过。
 
-## License / 许可证
+## 许可证
 
-MIT — see `LICENSE`. IrfanView 由其官方分发，本项目仅调用其命令行，不重新分发其二进制。
+MIT — 见 `LICENSE`。IrfanView 由其官方分发，本项目仅调用其命令行，不重新分发其二进制。
