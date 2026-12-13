@@ -2,7 +2,7 @@
 
 **Generated:** 2026-09-30  
 **Baseline commit:** e279d5b (state described here)  
-**Branch:** main (Linux work lives on `feat/linux`)
+**Branch:** main (Linux work lives on `linux`)
 
 ## OVERVIEW
 
