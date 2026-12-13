@@ -2,27 +2,38 @@
 
 **Generated:** 2026-09-30  
 **Baseline commit:** e279d5b (state described here)  
-**Branch:** main
+**Branch:** main (Linux work lives on `feat/linux`)
 
 ## OVERVIEW
 
-Stdlib-only Windows CLI that merges image folders into multi-page PDFs by shelling out to
-IrfanView 64's `/multipdf`. No third-party Python deps. `launcher.py` is an optional
-portable wrapper that downloads IrfanView to a throwaway `%TEMP%` cache.
+Two builds in one repo. The **Windows** build (`folder_to_pdf.py`) is a stdlib-only CLI that
+merges image folders into multi-page PDFs by shelling out to IrfanView 64's `/multipdf`;
+`launcher.py` optionally downloads IrfanView to a throwaway `%TEMP%` cache. The **Linux**
+build (`folder_to_pdf_linux.py` + `pdf_writer.py`) writes the PDF itself and embeds JPEG/PNG
+bytes as-is — 1.00x output size, zero re-encoding, stdlib-only for JPEG/PNG.
 
 ## STRUCTURE
 
 ```
 Images-to-PDF/
-├── folder_to_pdf.py        # core app: TUI + parallel batch + caching
-├── launcher.py             # portable launcher: download/extract IrfanView cache
-├── test_folder_to_pdf.py   # unittest suite (41 tests)
+├── folder_to_pdf.py        # Windows 版：TUI + 并行批量 + IrfanView 调用
+├── launcher.py             # 便携启动器：下载/解压 IrfanView 缓存
+├── folder_to_pdf_linux.py  # Linux 版：CLI + 并行批量（不依赖 IrfanView）
+├── pdf_writer.py           # Linux 版的 PDF 写出器：JPEG/PNG 零重编码直通
+├── test_folder_to_pdf.py   # Windows 版 unittest 套件（41 tests）
+├── test_linux.py           # Linux 版 unittest 套件（88 tests）
 ├── README.md               # comprehensive usage docs (zh/en)
 ├── AGENTS.md               # this file
 └── LICENSE                 # MIT
 ```
 
-Single flat module — no packages, no subdirectories.
+Flat modules — no packages, no subdirectories.
+
+**Two independent builds.** `folder_to_pdf.py` (Windows, IrfanView `/multipdf`) and
+`folder_to_pdf_linux.py` + `pdf_writer.py` (Linux, self-written PDF) share nothing but
+naming conventions and the natural-sort/collect-images logic, which is duplicated on
+purpose: the Windows one must stay dependency-free and IrfanView-shaped, while the Linux
+one owns its PDF byte layout. Do not try to unify them into one module.
 
 ## CODE MAP
 
@@ -68,14 +79,68 @@ Single flat module — no packages, no subdirectories.
 | `run_main` | func | :198 | `subprocess.call([sys.executable, folder_to_pdf.py, --irfanview-path, exe])` |
 | `main` | func | :209 | argparse; `try/finally` guarantees cache cleanup unless `--keep-cache` / `--download-only` |
 
+### pdf_writer.py (Linux PDF writer)
+
+Pure stdlib except an **optional** Pillow import (guarded, never required for JPEG/PNG).
+
+| Symbol | Type | Role |
+|--------|------|------|
+| `png_chunks(data)` | func | splits a PNG into `{IHDR, PLTE, tRNS, IDAT...}`; rejects interlaced |
+| `png_unfilter(raw, w, h, bpp)` | func | reverses PNG filters 0-4 into raw scanlines |
+| `_split_alpha_fast(pixels, w, h, bpp)` | func | slice-assign base/alpha out of RGBA/LA — ~100x faster than per-pixel |
+| `_split_alpha_pillow(path, w, h, ct)` | func | same split via Pillow `convert("LA"/"RGBA")`; `None` if dims mismatch |
+| `png_split_alpha(info, path=None)` | func | base+alpha streams; fast path when `path` + Pillow available, else unfilter fallback |
+| `jpeg_info(data)` | func | SOF marker scan → `(width, height, components)`; also applies EXIF orientation |
+| `_pillow_to_png_bytes(path)` | func | transcode non-JPEG/PNG → **returns `(png_bytes, dpi)`**; reads DPI *before* `exif_transpose` |
+| `page_payload(path)` | func | per-file dispatch → `{"kind": "jpeg"|"png", "data", "dpi", ...}` |
+| `_geometry(px_w, px_h, dpi, page)` | func | page box + draw rect for `dpi`/`a4`/`raw`; raises on unknown mode |
+| `_default_mode()` | func | `0o666 & ~umask` — `mkstemp` would otherwise pin output to 0600 |
+| `build_pdf(payloads, output, page, title)` | func | assembles the PDF and writes it atomically via `os.replace` |
+| `_check_pillow()` | func | `(bool, version_or_None)` |
+
+**PNG `/Columns` gotcha:** the value is the **number of samples per row = image width**,
+not `width * colors`. Grayscale/palette hid the bug; RGB PNGs rendered garbage from row 2
+on (134080/134400 pixels wrong). Verified fixed with `pdfimages -png`.
+
+**Alpha split gotcha:** when embedding with `predictor=False` / no `/DecodeParms`, the alpha
+and base streams must be **raw scanlines with no filter byte**. Leaving the `0` prefix from
+the unfilter step shifts every row by one pixel.
+
+### folder_to_pdf_linux.py (Linux CLI)
+
+| Symbol | Role |
+|--------|------|
+| `TaskStatus` | `PENDING="⏳"` `OK="✅"` `FAIL="❌"` |
+| `_setup_console()` / `_safe_print()` | same emoji-safety contract as the Windows build |
+| `natural_key(name)` | numeric-aware sort key |
+| `_display_width(text)` | CJK counts as 2 columns (grid alignment) |
+| `human_size(n)` | decimal units |
+| `collect_images(folder)` | top-level only, natural-sorted |
+| `subfolders_with_images(folder)` | image-bearing subdirs, natural-sorted |
+| `_safe_stem(name)` / `_unique_path(path)` | filename sanitising; appends `(2)`, `(3)` |
+| **class ProgressGrid** | `_bar` / `_eta` / `_render` / `summary`; TTY redraws in place (`\x1b[%dA` + `\x1b[2K`), non-TTY prints one line per completion |
+| `convert_one(folder, output_pdf, page, quiet)` | single folder → one PDF |
+| `convert_folder(folder, output_dir, page, batch, overwrite, dry_run)` | → `(ok, fail)` |
+| `prompt_folder()` | interactive prompt; EOF → `None` (exit) |
+| `build_parser()` / `main(argv)` | CLI: `folder` `-o` `-d` `--batch` `--page {dpi,a4,raw}` `--overwrite` `--dry-run` `-j` |
+
+**Batch trigger must stay `if batch or subs:`** (matching the Windows build) — *not*
+`if batch or (subs and not top_images)`, which silently degraded to a single PDF whenever
+the parent folder also held loose images. Loose parent images only produce a warning.
+
 ## CONVENTIONS
 
-- Single-file app; NO packages/subpackages. All functions top-level in `folder_to_pdf.py`.
-- User-editable config block at top: `OUTPUT_DIR`, `MAX_WORKERS`, `GRID_WIDTH`, `PDF_COMPRESSION`, `PDF_INI_DIR`.
-- **No third-party deps — stdlib only** (no Pillow/pypdf/typer/rich). Tests use `unittest`, not pytest.
+- Flat modules; NO packages/subpackages.
+- User-editable config block at top of each entry script: Windows `OUTPUT_DIR`, `MAX_WORKERS`,
+  `GRID_WIDTH`, `PDF_COMPRESSION`, `PDF_INI_DIR`; Linux `OUTPUT_DIR`, `MAX_WORKERS`,
+  `GRID_WIDTH`, `PAGE_MODE`.
+- **Windows build: no third-party deps at all.** **Linux build: stdlib + *optional* Pillow**
+  (JPEG/PNG need none; Pillow only unlocks WebP/BMP/TIFF/GIF/AVIF and the fast alpha path).
+  Never make Pillow a hard requirement in `pdf_writer.py`.
+- Tests use `unittest`, not pytest.
 - Console output is Chinese (zh-CN) — keep it localized.
 - snake_case, one responsibility per function.
-- Global state: `_irfanview_cache`, `_irfanview_lock` (thread-safe), `_irfanview_override` (setting it clears the cache).
+- Global state (Windows only): `_irfanview_cache`, `_irfanview_lock` (thread-safe), `_irfanview_override` (setting it clears the cache).
 
 ## PDF OUTPUT SIZE (the `/ini=` mechanism)
 
@@ -122,10 +187,14 @@ GIF, CMYK/16-bit PNG). Poor trade against q95's 1.14x.
 - **NEVER drop the `/ini=` argument** in `build_multipdf_cmd()`. Without it IrfanView falls back to the plugin default (Flate lossless) and output PDFs balloon 4-17x. If output size suddenly explodes, check this first.
 - **NEVER rename the generated INI to anything but `i_view64.ini` / `i_view32.ini`.** IrfanView matches the filename to the exe bitness; IrfanView's own docs state the name must not be changed.
 - **NEVER remove the `_irfanview_lock`** in `resolve_irfanview()` — multiple threads may call it during batch; lock ensures first caller initializes cache, others wait.
-- Do NOT introduce third-party deps (natsort, Pillow, PyPDF2, tqdm) — stdlib only.
+- Do NOT add third-party deps to the **Windows** build (natsort, Pillow, PyPDF2, tqdm) — stdlib only. On the **Linux** build Pillow is allowed but must stay optional (`_check_pillow()` gates it).
 - **NEVER reuse a SHA-256 for another IrfanView version** — add the version to `VERSION_SHA256`, or require explicit `--no-verify`.
 - **NEVER print a status line with raw `print()`** if it contains ⏳/✅/❌/✓ — use `_safe_print()`. A redirected run on a zh-CN console encodes to GBK, and the failure happens *inside* an `except` block, replacing the real error message with `UnicodeEncodeError`.
 - **NEVER delete the temp filelist outside a `finally`** in `convert_folder()`. `subprocess.run` can raise (`TimeoutExpired`, `OSError`) rather than return, and the file would leak in `%TEMP%`.
+- **NEVER write PNG `/Columns` as `width * colors`** — it is samples per row = **width**. Grayscale hides the bug; RGB pages corrupt from row 2.
+- **NEVER emit a filter byte into a `predictor=False` PNG stream.** The base/alpha `/SMask` split must be raw scanlines, or every row shifts one pixel.
+- **NEVER verify PDF images with `pdftoppm`/rendering** — it resamples and gives false positives/negatives. Use `pdfimages -png out.pdf prefix` and compare extracted pixels byte-for-byte.
+- **NEVER let `mkstemp` decide the output file's mode** — it pins 0600. `_default_mode()` restores `0o666 & ~umask` after `os.replace`.
 
 ## UNIQUE STYLES
 
@@ -140,9 +209,13 @@ GIF, CMYK/16-bit PNG). Poor trade against q95's 1.14x.
 ## COMMANDS
 
 ```bash
-python -m unittest test_folder_to_pdf -v          # 41 tests, runs on Linux+Windows
-python -m py_compile folder_to_pdf.py launcher.py test_folder_to_pdf.py
+# --- tests / compile (any OS) ---
+python -m unittest test_folder_to_pdf -v          # 41 tests, Windows build
+python -m unittest test_linux -v                  # 88 tests, Linux build
+python -m py_compile folder_to_pdf.py launcher.py test_folder_to_pdf.py \
+                      folder_to_pdf_linux.py pdf_writer.py test_linux.py
 
+# --- Windows build ---
 python folder_to_pdf.py                          # interactive: drag folder, Enter
 python folder_to_pdf.py "D:\MyFolder"            # non-interactive
 python folder_to_pdf.py --irfanview-path <exe>   # force a specific IrfanView
@@ -153,11 +226,27 @@ python launcher.py --download-only               # populate cache, don't run
 python launcher.py --keep-cache                  # skip exit-time cleanup
 python launcher.py --cleanup                     # purge cache and exit
 python launcher.py --no-verify                   # skip SHA-256 (unknown version)
+
+# --- Linux build ---
+python3 folder_to_pdf_linux.py                   # interactive
+python3 folder_to_pdf_linux.py ~/manga/vol01     # one folder
+python3 folder_to_pdf_linux.py ~/manga --batch   # one PDF per subfolder
+python3 folder_to_pdf_linux.py ~/img -o out.pdf  # explicit output file
+python3 folder_to_pdf_linux.py ~/img -d ~/out    # explicit output dir
+python3 folder_to_pdf_linux.py ~/img --page a4   # dpi (default) | a4 | raw
+python3 folder_to_pdf_linux.py ~/img --dry-run   # list what would convert
+python3 folder_to_pdf_linux.py ~/img -j 4        # batch concurrency
+```
+
+**Verification of PDF image fidelity** (the only trustworthy method):
+
+```bash
+pdfimages -png out.pdf /tmp/x && compare pixel arrays   # NOT pdftoppm
 ```
 
 ## CONFIGURATION
 
-Constants at top of `folder_to_pdf.py`:
+Constants at top of `folder_to_pdf.py` (Windows):
 
 ```python
 OUTPUT_DIR = Path.home() / "Desktop" / "PDF_Output"           # override if needed
@@ -168,23 +257,36 @@ PDF_INI_DIR = Path(__file__).parent / ".irfanview_ini"      # tool-owned IrfanVi
 CMD_LENGTH_LIMIT = 3800                                     # > this many chars → filelist=
 ```
 
+Constants at top of `folder_to_pdf_linux.py` (Linux; each also has a CLI override):
+
+```python
+OUTPUT_DIR = Path.home() / "PDF_Output"      # -d / -o override
+MAX_WORKERS = min(8, os.cpu_count() or 4)    # -j override
+GRID_WIDTH = 8
+PAGE_MODE = "dpi"                            # --page override
+```
+
 `.irfanview_ini/` is created at runtime and **is** covered by `.gitignore` (as are
 `__pycache__/` and `*.py[cod]`). `CMD_LENGTH_LIMIT` sits well under cmd.exe's ~8191-char
 ceiling on purpose, leaving room for long/Unicode paths.
 
 ## NOTES FOR MAINTAINERS
 
-- **Production is Windows-only.** WSL/Linux can only run the unit tests — no IrfanView, no `mbcs`, no `winreg`, no PowerShell `.lnk` resolution.
+- **The Windows build is Windows-only in production.** WSL/Linux can only run its unit tests — no IrfanView, no `mbcs`, no `winreg`, no PowerShell `.lnk` resolution. The Linux build is the supported path everywhere else.
 - **Anti-bot trap:** official `irfanview.info` `/files/*.zip` URLs return an HTML "Click again to start Download" page first. `_download_verified` detects it and re-fetches the real href with a `Referer` header. Do not "simplify" this away.
 - **Stale-cache fallback:** if download fails but a previous cache exists, `ensure_irfanview` uses it rather than failing outright.
 - **DLL relocation:** the plugins ZIP puts `PDF.dll` at its root; `_relocate_plugin_dlls` moves root-level DLLs into `Plugins/` or IrfanView will not find them.
 - **zip-slip guard:** `_extract_zip` validates every member against `dest_dir.resolve()` before `extractall`. Keep the `relative_to` check.
 - **Tests import via `importlib`** from a relative path so they run on Linux; keep test logic host-agnostic and patch module globals (`OUTPUT_DIR`, `PDF_INI_DIR`, `PDF_COMPRESSION`) with save/restore rather than writing into the repo.
 - **LSP caveat:** an LSP reports false "instance variable not initialized" / "cannot assign to ModuleType" errors on this codebase — that is the established `setUp` + `importlib` pattern, not a real defect.
+- **PNG interlaced is rejected on purpose** (`png_chunks` raises). Adam7 interlacing is rare in scanned/comic sources; decoding it by hand is not worth it. Pillow transcodes it into a non-interlaced PNG when installed.
+- **Transcode DPI must be read before `exif_transpose`.** `Image.open(...).info["dpi"]` carries the source DPI; after transposing and re-saving to PNG the metadata is gone, so the page would fall back to 96 DPI (an EXIF-rotated 300 DPI page silently shrank).
+- **`_geometry` must reject unknown page modes** — it raises `ValueError("page 必须是 %s 之一，收到 %r")`. Do not silently fall back to `dpi`.
+- **Batch concurrency on Linux defaults to `min(8, cpu_count)`**, not 16: the Linux path is CPU-bound (zlib/Pillow) rather than process-spawn-bound, so more threads stop helping.
 
 ## TEST COVERAGE
 
-41 tests, `test_folder_to_pdf.py`:
+**Windows — 41 tests, `test_folder_to_pdf.py`:**
 - Natural sort (numeric, case-insensitive)
 - Image collection (top-level only, extension filter, natural sort)
 - Command building — short direct **and** filelist fallback, both carrying `/ini=`. The two
@@ -203,6 +305,16 @@ ceiling on purpose, leaving room for long/Unicode paths.
 - Batch mode warns when the parent folder also has top-level images
 - `launcher --download-only` keeps the cache; a normal run still cleans it
 - `convert_single_folder()` reports the returncode/stderr or exception text on failure
+
+**Linux — 88 tests, `test_linux.py`** (Pillow-dependent cases auto-skip):
+`TestNaturalKey` `TestCollect` `TestNaming` `TestHumanSize` `TestPngParsing`
+`TestPngUnfilter` `TestSplitAlpha` `TestJpegParsing` `TestGeometry` `TestPdfStructure`
+`TestConvertFolder` `TestPromptAndCli` `TestProgressGrid` `TestConsoleSafety`.
+Covers PNG chunk parsing / filter reversal / alpha split (both the Pillow fast path and the
+stdlib fallback must produce **identical** zlib bytes), JPEG SOF + EXIF orientation, page
+geometry for all three modes, PDF structure, atomic write, concurrency, CLI and console
+emoji safety. Helpers `_png_bytes()` / `_real_png()` / `_real_jpeg()` build fixtures without
+requiring Pillow.
 
 **Untested by design:** anything requiring the real IrfanView binary. The `/ini=` mechanism
 was verified manually end-to-end (real `cmd.exe` + real plugin, exe-adjacent INI deliberately
