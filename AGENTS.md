@@ -20,9 +20,10 @@ Images-to-PDF/
 ├── launcher.py             # 便携启动器：下载/解压 IrfanView 缓存
 ├── folder_to_pdf_linux.py  # Linux 版：CLI + 并行批量（不依赖 IrfanView）
 ├── pdf_writer.py           # Linux 版的 PDF 写出器：JPEG/PNG 零重编码直通
+├── run.sh                  # Linux 快速启动：找 python3 + 版本检查 + 转发参数
 ├── test_folder_to_pdf.py   # Windows 版 unittest 套件（41 tests）
 ├── test_linux.py           # Linux 版 unittest 套件（88 tests）
-├── README.md               # comprehensive usage docs (zh/en)
+├── README.md               # comprehensive usage docs (zh)
 ├── AGENTS.md               # this file
 └── LICENSE                 # MIT
 ```
@@ -128,6 +129,18 @@ the unfilter step shifts every row by one pixel.
 `if batch or (subs and not top_images)`, which silently degraded to a single PDF whenever
 the parent folder also held loose images. Loose parent images only produce a warning.
 
+### run.sh (Linux launcher wrapper)
+
+A pure forwarder: locate itself, find `python3`, check the version, `exec "$PY" "$MAIN" "$@"`.
+No conversion logic lives here — keep it that way.
+
+| Rule | Why |
+|---|---|
+| Use `$0`, **not** `${BASH_SOURCE[0]}` | The latter is bash-only; `sh run.sh` / `dash run.sh` die with `Bad substitution`. The script is POSIX sh on purpose. |
+| Resolve symlinks in a loop capped at 40 | So `ln -s "$PWD/run.sh" ~/.local/bin/i2p` works; the cap stops a cyclic link from hanging. |
+| **Never `cd` to the script directory** | Python adds the script's own dir to `sys.path`, so `import pdf_writer` already works; staying put keeps the user's relative paths resolving against their shell's cwd. |
+| `set -eu` only — no `set -o pipefail` | `pipefail` is not POSIX. |
+
 ## CONVENTIONS
 
 - Flat modules; NO packages/subpackages.
@@ -228,6 +241,7 @@ python launcher.py --cleanup                     # purge cache and exit
 python launcher.py --no-verify                   # skip SHA-256 (unknown version)
 
 # --- Linux build ---
+./run.sh                                         # same as below; finds python3 itself
 python3 folder_to_pdf_linux.py                   # interactive
 python3 folder_to_pdf_linux.py ~/manga/vol01     # one folder
 python3 folder_to_pdf_linux.py ~/manga --batch   # one PDF per subfolder

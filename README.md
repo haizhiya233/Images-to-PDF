@@ -58,10 +58,22 @@ python launcher.py
 git clone https://github.com/haizhiya233/Images-to-PDF.git
 cd Images-to-PDF
 
+# 方式一：启动脚本（推荐，自动找 python3 并检查版本）
+./run.sh ~/漫画/第01卷
+
+# 方式二：直接调 Python
 python3 folder_to_pdf_linux.py ~/漫画/第01卷
 ```
 
 不带参数运行则进入交互模式：把图片文件夹拖进窗口（或粘贴路径），按 **Enter** 开始；两版行为一致。
+
+`run.sh` 只是个转发脚本，`bash run.sh`、`sh run.sh`、`./run.sh` 三种调法都行（写成 POSIX 语法，
+不依赖 bash）；软链接到 `~/bin/` 或 `~/.local/bin/` 里也能用，它会自己解出真实目录：
+
+```bash
+ln -s "$PWD/run.sh" ~/.local/bin/i2p
+i2p ~/漫画/第01卷
+```
 
 ## 使用方法
 
@@ -94,17 +106,19 @@ Linux 版把网格换成了带编号的行内进度条：
 ### Linux 版命令行
 
 ```bash
-python3 folder_to_pdf_linux.py                          # 交互模式
-python3 folder_to_pdf_linux.py ~/漫画/第01卷             # 转换单个文件夹
-python3 folder_to_pdf_linux.py ~/漫画 --batch            # 每个子文件夹各一个 PDF
-python3 folder_to_pdf_linux.py ~/图 -o ~/out/a.pdf       # 指定输出文件
-python3 folder_to_pdf_linux.py ~/图 -d ~/out             # 指定输出目录
-python3 folder_to_pdf_linux.py ~/图 --page a4            # 每页 A4 等比居中
-python3 folder_to_pdf_linux.py ~/图 --page raw           # 1 像素 = 1 pt
-python3 folder_to_pdf_linux.py ~/图 --dry-run            # 只列出会转换哪些文件
-python3 folder_to_pdf_linux.py ~/图 --overwrite          # 覆盖同名 PDF（默认自动改名）
-python3 folder_to_pdf_linux.py ~/图 -j 4                 # 批量并发数
+./run.sh                      # 交互模式
+./run.sh ~/漫画/第01卷        # 转换单个文件夹
+./run.sh ~/漫画 --batch       # 每个子文件夹各一个 PDF
+./run.sh ~/图 -o ~/out/a.pdf  # 指定输出文件
+./run.sh ~/图 -d ~/out        # 指定输出目录
+./run.sh ~/图 --page a4       # 每页 A4 等比居中
+./run.sh ~/图 --page raw      # 1 像素 = 1 pt
+./run.sh ~/图 --dry-run       # 只列出会转换哪些文件
+./run.sh ~/图 --overwrite     # 覆盖同名 PDF（默认自动改名）
+./run.sh ~/图 -j 4            # 批量并发数
 ```
+
+上面所有命令把 `./run.sh` 换成 `python3 folder_to_pdf_linux.py` 效果完全相同。
 
 页面尺寸三种模式：
 
