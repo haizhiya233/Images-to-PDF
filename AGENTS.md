@@ -16,7 +16,7 @@ portable wrapper that downloads IrfanView to a throwaway `%TEMP%` cache.
 Images-to-PDF/
 ├── folder_to_pdf.py        # core app: TUI + parallel batch + caching
 ├── launcher.py             # portable launcher: download/extract IrfanView cache
-├── test_folder_to_pdf.py   # unittest suite (30 tests)
+├── test_folder_to_pdf.py   # unittest suite (41 tests)
 ├── README.md               # comprehensive usage docs (zh/en)
 ├── AGENTS.md               # this file
 └── LICENSE                 # MIT
@@ -30,16 +30,16 @@ Single flat module — no packages, no subdirectories.
 
 | Symbol | Type | Location | Refs | Role |
 |--------|------|----------|------|------|
-| `main` | func | :479 | 1 | console loop (non-closing); argparse `--irfanview-path`/folder |
-| `convert_folder` | func | :420 | 1 | dispatcher: subdirs-with-images → batch, else single PDF; **applies compression INI** |
-| `convert_folder_batch` | func | :384 | 1 | ThreadPoolExecutor(MAX_WORKERS), live TUI grid |
-| **class TUIProgressGrid** | class | :343 | 1 | renders progress, percentage, ETA, emoji grid |
-| `convert_single_folder` | func | :304 | 1 | per-folder conversion via `executor.submit`; silent (no console output) |
-| `subfolders_with_images` | func | :333 | 2 | image-bearing subdirs, natural-sorted |
-| `prompt_folder` | func | :294 | 1 | drag-and-drop prompt; exits on `exit`/`quit`/`q`/empty |
-| `build_multipdf_cmd` | func | :268 | 2 | **shell STRING** + `/ini=`; filelist fallback when `len(cmd) > limit` (default `CMD_LENGTH_LIMIT`) |
-| `collect_images` | func | :254 | 2 | image gather, top-level only, natural sort |
-| `apply_pdf_compression` | func | :232 | 1 | atomically writes tool-owned `i_viewNN.ini` (`[PDF]` Compr* keys) |
+| `main` | func | :523 | 1 | console loop (non-closing); argparse `--irfanview-path`/folder |
+| `convert_folder` | func | :452 | 1 | dispatcher: subdirs-with-images → batch, else single PDF; **applies compression INI** |
+| `convert_folder_batch` | func | :416 | 1 | ThreadPoolExecutor(MAX_WORKERS), live TUI grid |
+| **class TUIProgressGrid** | class | :375 | 1 | renders progress, percentage, ETA, emoji grid |
+| `convert_single_folder` | func | :324 | 1 | per-folder conversion via `executor.submit`; prints the failure reason on ❌ |
+| `subfolders_with_images` | func | :365 | 2 | image-bearing subdirs, natural-sorted |
+| `prompt_folder` | func | :306 | 1 | drag-and-drop prompt; exits on `exit`/`quit`/`q`/empty |
+| `build_multipdf_cmd` | func | :280 | 2 | **shell STRING** + `/ini=`; filelist fallback when `len(cmd) > limit` (default `CMD_LENGTH_LIMIT`) |
+| `collect_images` | func | :266 | 2 | image gather, top-level only, natural sort |
+| `apply_pdf_compression` | func | :238 | 1 | atomically writes tool-owned `i_viewNN.ini` (`[PDF]` Compr* keys) |
 | `check_pdf_plugin` | func | :221 | 1 | requires `Plugins/PDF.dll` |
 | `resolve_irfanview` | func | :139 | 1 | 5-strategy detection; cached to `_irfanview_cache` |
 | `ini_encoding` | func | :129 | 2 | `mbcs` on Windows, else system default; shared by INI + filelist writers |
@@ -63,11 +63,10 @@ Single flat module — no packages, no subdirectories.
 | `_download_verified` | func | :123 | fetch, detect anti-bot interstitial, SHA-256 check, write |
 | `_fetch` | func | :148 | urllib GET with UA + optional `Referer` |
 | `_extract_download_url` | func | :158 | pulls the real href out of the interstitial page |
-| `_sha256` | func | :168 | file digest helper |
-| `_extract_zip` | func | :176 | zip-slip guard: every member must `.relative_to(dest_dir.resolve())` |
-| `_relocate_plugin_dlls` | func | :190 | moves root-level DLLs (incl. `PDF.dll`) into `Plugins/` |
-| `run_main` | func | :206 | `subprocess.call([sys.executable, folder_to_pdf.py, --irfanview-path, exe])` |
-| `main` | func | :217 | argparse; `try/finally` guarantees cache cleanup unless `--keep-cache` |
+| `_extract_zip` | func | :168 | zip-slip guard: every member must `.relative_to(dest_dir.resolve())` |
+| `_relocate_plugin_dlls` | func | :182 | moves root-level DLLs (incl. `PDF.dll`) into `Plugins/` |
+| `run_main` | func | :198 | `subprocess.call([sys.executable, folder_to_pdf.py, --irfanview-path, exe])` |
+| `main` | func | :209 | argparse; `try/finally` guarantees cache cleanup unless `--keep-cache` / `--download-only` |
 
 ## CONVENTIONS
 
@@ -141,7 +140,7 @@ GIF, CMYK/16-bit PNG). Poor trade against q95's 1.14x.
 ## COMMANDS
 
 ```bash
-python -m unittest test_folder_to_pdf -v          # 30 tests, runs on Linux+Windows
+python -m unittest test_folder_to_pdf -v          # 41 tests, runs on Linux+Windows
 python -m py_compile folder_to_pdf.py launcher.py test_folder_to_pdf.py
 
 python folder_to_pdf.py                          # interactive: drag folder, Enter
@@ -161,7 +160,7 @@ python launcher.py --no-verify                   # skip SHA-256 (unknown version
 Constants at top of `folder_to_pdf.py`:
 
 ```python
-OUTPUT_DIR = Path(r"C:\Users\YourName\Desktop\PDF_Output")  # MUST change
+OUTPUT_DIR = Path.home() / "Desktop" / "PDF_Output"           # override if needed
 MAX_WORKERS = 16                                            # batch threads
 GRID_WIDTH = 8                                              # TUI cells per row
 PDF_COMPRESSION = 2                                         # 1=Flate 2=q95 3=q80 4=q65 5=q40
@@ -185,7 +184,7 @@ ceiling on purpose, leaving room for long/Unicode paths.
 
 ## TEST COVERAGE
 
-30 tests, `test_folder_to_pdf.py`:
+41 tests, `test_folder_to_pdf.py`:
 - Natural sort (numeric, case-insensitive)
 - Image collection (top-level only, extension filter, natural sort)
 - Command building — short direct **and** filelist fallback, both carrying `/ini=`. The two
@@ -199,6 +198,11 @@ ceiling on purpose, leaving room for long/Unicode paths.
 - ZIP path traversal rejection; unknown launcher version requires `--no-verify`
 - `ini_encoding()` returns a codec Python can resolve
 - `apply_pdf_compression()` — INI name follows exe bitness (`i_view64`/`i_view32`), contains `[PDF]` + all three `Compr*` keys, creates its dir, leaves no `.tmp` residue
+- Invalid `PDF_COMPRESSION` (0/6/99/-1) raises `ValueError` and writes no INI
+- `prompt_folder()` maps stdin EOF to exit (regression: EOF used to spin `main()` forever)
+- Batch mode warns when the parent folder also has top-level images
+- `launcher --download-only` keeps the cache; a normal run still cleans it
+- `convert_single_folder()` reports the returncode/stderr or exception text on failure
 
 **Untested by design:** anything requiring the real IrfanView binary. The `/ini=` mechanism
 was verified manually end-to-end (real `cmd.exe` + real plugin, exe-adjacent INI deliberately

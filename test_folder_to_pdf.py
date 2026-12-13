@@ -317,6 +317,37 @@ class TestLauncherSafety(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     launcher.ensure_irfanview(version="999", no_verify=False)
 
+    def test_download_only_keeps_cache(self):
+        """--download-only 的语义是"只填充缓存"，缓存不能被 finally 清理掉。"""
+        with tempfile.TemporaryDirectory() as tmp_name:
+            root = Path(tmp_name)
+            exe = root / "iview475" / "i_view64.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"fake")
+
+            with patch.object(launcher, "cache_dir", return_value=root), \
+                 patch.object(sys, "argv", ["launcher.py", "--download-only"]):
+                with self.assertRaises(SystemExit):
+                    launcher.main()
+
+            self.assertTrue(exe.exists(), "download-only 后缓存应保留")
+
+    def test_normal_run_cleans_cache(self):
+        """对照：普通运行（非 --download-only/--keep-cache）退出时仍要清理缓存。"""
+        with tempfile.TemporaryDirectory() as tmp_name:
+            root = Path(tmp_name)
+            exe = root / "iview475" / "i_view64.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"fake")
+
+            with patch.object(launcher, "cache_dir", return_value=root), \
+                 patch.object(launcher, "run_main", return_value=0), \
+                 patch.object(sys, "argv", ["launcher.py"]):
+                with self.assertRaises(SystemExit):
+                    launcher.main()
+
+            self.assertFalse(root.exists(), "普通运行后缓存应被清理")
+
 
 class TestIniEncoding(unittest.TestCase):
     """ini_encoding() 必须返回 Python 真正认识的编码名。"""
@@ -328,6 +359,65 @@ class TestIniEncoding(unittest.TestCase):
         enc = ini_encoding()
         # Then: 返回值可被 codecs.lookup 解析（编码不存在时会抛 LookupError 而失败）
         self.assertIsNotNone(codecs.lookup(enc))
+
+
+class TestPromptFolder(unittest.TestCase):
+    """prompt_folder() 必须把 stdin EOF 当作退出，而不是让 main() 无限重试。"""
+
+    def test_eof_returns_none(self):
+        with patch("builtins.input", side_effect=EOFError):
+            self.assertIsNone(folder_to_pdf.prompt_folder())
+
+    def test_empty_input_returns_none(self):
+        with patch("builtins.input", return_value="  "):
+            self.assertIsNone(folder_to_pdf.prompt_folder())
+
+    def test_quit_words_return_none(self):
+        for word in ("exit", "quit", "q", "Q"):
+            with patch("builtins.input", return_value=word):
+                self.assertIsNone(folder_to_pdf.prompt_folder(), word)
+
+    def test_quoted_path_is_stripped(self):
+        with patch("builtins.input", return_value='"D:\\My Pics"'):
+            self.assertEqual(folder_to_pdf.prompt_folder(), "D:\\My Pics")
+
+
+class TestTopLevelImagesWarning(unittest.TestCase):
+    """批量模式下父文件夹顶层的图片会被跳过，必须提示而不是静默丢弃。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        self.orig_ini_dir = folder_to_pdf.PDF_INI_DIR
+        folder_to_pdf.PDF_INI_DIR = self.folder / ".irfanview_ini"
+
+    def tearDown(self):
+        folder_to_pdf.PDF_INI_DIR = self.orig_ini_dir
+        self.tmp.cleanup()
+
+    def _run(self, make_top_images):
+        if make_top_images:
+            (self.folder / "top1.jpg").write_bytes(b"x")
+        sub = self.folder / "sub"
+        sub.mkdir()
+        (sub / "a.jpg").write_bytes(b"x")
+
+        out = []
+        with patch.object(folder_to_pdf, "resolve_irfanview", return_value=Path("i_view64.exe")), \
+             patch.object(folder_to_pdf, "check_pdf_plugin", return_value=None), \
+             patch.object(folder_to_pdf, "convert_folder_batch", return_value=None) as batch, \
+             patch.object(folder_to_pdf, "_safe_print", side_effect=out.append):
+            folder_to_pdf.convert_folder(str(self.folder))
+        self.assertTrue(batch.called)
+        return "\n".join(out)
+
+    def test_warns_when_top_level_images_exist(self):
+        output = self._run(make_top_images=True)
+        self.assertIn("顶层还有 1 张图片", output)
+
+    def test_no_warning_when_only_subdirs(self):
+        output = self._run(make_top_images=False)
+        self.assertNotIn("顶层还有", output)
 
 
 class TestApplyPdfCompression(unittest.TestCase):
@@ -396,6 +486,49 @@ class TestApplyPdfCompression(unittest.TestCase):
         # Then: 无 .tmp 残留文件（原子替换已完成）
         tmp_files = list(self.ini_dir.glob("*.tmp"))
         self.assertEqual(len(tmp_files), 0)
+
+    def test_invalid_compression_level_raises(self):
+        """非法档位不能静默写进 INI（插件行为未定义），应尽早报错。"""
+        for bad in (0, 6, 99, -1):
+            folder_to_pdf.PDF_COMPRESSION = bad
+            with self.assertRaises(ValueError):
+                apply_pdf_compression(Path("i_view64.exe"))
+            # 报错时不应写出 INI 文件
+            self.assertFalse((self.ini_dir / "i_view64.ini").exists())
+
+
+class TestSingleFolderFailureReason(unittest.TestCase):
+    """批量模式失败时要把原因打出来，否则只有一个 ❌ 方格无法排查。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name) / "images"
+        self.folder.mkdir()
+        (self.folder / "1.jpg").write_bytes(b"x")
+        self.orig_output = folder_to_pdf.OUTPUT_DIR
+        folder_to_pdf.OUTPUT_DIR = Path(self.tmp.name) / "out"
+
+    def tearDown(self):
+        folder_to_pdf.OUTPUT_DIR = self.orig_output
+        self.tmp.cleanup()
+
+    def test_reports_nonzero_returncode_with_stderr(self):
+        out = []
+        with patch.object(folder_to_pdf.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 3, stdout="", stderr="插件缺失")), \
+             patch.object(folder_to_pdf, "_safe_print", side_effect=out.append):
+            self.assertIsNone(folder_to_pdf.convert_single_folder(self.folder, Path("i_view64.exe")))
+        joined = "\n".join(out)
+        self.assertIn("返回码 3", joined)
+        self.assertIn("插件缺失", joined)
+
+    def test_reports_exception_message(self):
+        out = []
+        with patch.object(folder_to_pdf.subprocess, "run",
+                          side_effect=subprocess.TimeoutExpired(cmd="x", timeout=600)), \
+             patch.object(folder_to_pdf, "_safe_print", side_effect=out.append):
+            self.assertIsNone(folder_to_pdf.convert_single_folder(self.folder, Path("i_view64.exe")))
+        self.assertIn("timed out", "\n".join(out))
 
 
 class TestBuildMultipdfCmdWithIni(unittest.TestCase):

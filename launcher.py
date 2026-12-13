@@ -59,7 +59,7 @@ def cleanup_cache():
     return root
 
 
-def ensure_irfanview(version=DEFAULT_VERSION, update=False, download_only=False, no_verify=False):
+def ensure_irfanview(version=DEFAULT_VERSION, update=False, no_verify=False):
     """确保 IrfanView 便携版在主程序目录可用，返回 i_view64.exe 路径。"""
     root = cache_dir()
     install_dir = root / f"iview{version}"
@@ -165,14 +165,6 @@ def _extract_download_url(data, fallback_url):
     return fallback_url
 
 
-def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _extract_zip(zip_path, dest_dir):
     """解压 zip 到 dest_dir，安全处理路径穿越（禁止 '../'）。"""
     with zipfile.ZipFile(zip_path) as z:
@@ -236,7 +228,7 @@ def main():
     try:
         try:
             irfan = ensure_irfanview(version=args.version, update=args.update,
-                                     download_only=args.download_only, no_verify=args.no_verify)
+                                     no_verify=args.no_verify)
         except Exception as e:
             print(f"[便携版] ❌ 初始化失败：{e}")
             print("       请检查网络，或手动安装 IrfanView 后直接运行 folder_to_pdf.py。")
@@ -247,8 +239,10 @@ def main():
             else:
                 exit_code = run_main(irfan, args.extra)
     finally:
-        # 用完即清：默认退出（含异常/关窗/关机）时删除缓存，不占磁盘
-        if not args.keep_cache:
+        # 用完即清：默认退出（含异常/关窗/关机）时删除缓存，不占磁盘。
+        # --download-only 的语义就是"只填充缓存、不运行"，此时必须保留，否则该参数
+        # 刚下完就把缓存删掉，等于什么都没做。
+        if not (args.keep_cache or args.download_only):
             cleanup_cache()
 
     sys.exit(exit_code)

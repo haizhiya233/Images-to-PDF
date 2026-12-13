@@ -91,7 +91,7 @@ zlib 重新压缩。对漫画这类网点/线条素材几乎压不动，于是�
 编辑 `folder_to_pdf.py` 顶部常量：
 
 ```python
-OUTPUT_DIR = Path(r"C:\Users\YourName\Desktop\PDF_Output")  # 输出目录（必改）
+OUTPUT_DIR = Path.home() / "Desktop" / "PDF_Output"  # 输出目录（默认桌面，可改）
 MAX_WORKERS = 16                  # 批量并行线程数（默认 16）
 GRID_WIDTH = 8                    # TUI 网格每行方格数
 PDF_COMPRESSION = 2               # PDF 压缩：1=Flate 2=q95 3=q80 4=q65 5=q40
@@ -121,7 +121,7 @@ python launcher.py --cleanup     # 手动清理缓存
 ## Tests / 测试
 
 ```bash
-python -m unittest test_folder_to_pdf -v   # 30 个测试
+python -m unittest test_folder_to_pdf -v   # 41 个测试
 ```
 
 测试不依赖 IrfanView，Linux / WSL 上同样可以运行（真实转换仍仅限 Windows）。

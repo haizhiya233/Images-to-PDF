@@ -35,8 +35,8 @@ import time
 
 # ================= 用户可修改区 =================
 
-# PDF 输出目录
-OUTPUT_DIR = Path(r"C:\Users\31657\Desktop\PDF_Output")
+# PDF 输出目录（默认当前用户桌面的 PDF_Output，可改成任意绝对路径）
+OUTPUT_DIR = Path.home() / "Desktop" / "PDF_Output"
 
 # 批量转换的并行线程数
 MAX_WORKERS = 16
@@ -242,6 +242,12 @@ def apply_pdf_compression(irfan: Path) -> Path:
     使用临时文件 + os.replace 实现原子写入，避免并发读取到不完整文件。
     """
     PDF_INI_DIR.mkdir(parents=True, exist_ok=True)
+    if PDF_COMPRESSION not in PDF_COMPRESSION_LABELS:
+        # 非法值会被原样写进 INI，插件行为未定义，不如尽早报错。
+        raise ValueError(
+            f"PDF_COMPRESSION={PDF_COMPRESSION} 无效，可选值："
+            + "、".join(f"{k}={v}" for k, v in sorted(PDF_COMPRESSION_LABELS.items()))
+        )
     ini = PDF_INI_DIR / f"{irfan.stem}.ini"
     tmp = ini.with_name(ini.name + ".tmp")
     body = (
@@ -298,8 +304,16 @@ def build_multipdf_cmd(irfan, output_pdf, image_paths, limit=CMD_LENGTH_LIMIT):
 
 
 def prompt_folder():
-    """提示并读取拖入的文件夹路径。"""
-    raw = input("请把【图片文件夹】拖到此窗口，然后按 Enter 开始：").strip().strip('"')
+    """提示并读取拖入的文件夹路径。
+
+    stdin 已到 EOF 时（管道输入、`< /dev/null`、无控制台启动）input() 抛 EOFError。
+    这里把它当作"用户要退出"处理：否则 main() 的 while 循环会每轮抛一次、
+    打印一次错误再继续，变成死循环刷屏。
+    """
+    try:
+        raw = input("请把【图片文件夹】拖到此窗口，然后按 Enter 开始：").strip().strip('"')
+    except EOFError:
+        return None
     if not raw:
         return None
     if raw.lower() in ("exit", "quit", "q"):
@@ -308,11 +322,15 @@ def prompt_folder():
 
 
 def convert_single_folder(folder, irfan):
-    """把单个文件夹转成 PDF，返回生成的 PDF 路径或 None（失败时打印错误）。"""
+    """把单个文件夹转成 PDF，返回生成的 PDF 路径或 None（失败时打印错误原因）。
+
+    批量模式下每个任务只对应网格里的一个方格，但只画 ❌ 无法排查问题，
+    因此失败时额外打印一行原因（超时 / 路径过长 / 返回码非 0 等）。
+    """
     tmp_list = None
     try:
         images = collect_images(folder)
-        
+
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         output_pdf = OUTPUT_DIR / f"{folder.name}.pdf"
 
@@ -326,7 +344,15 @@ def convert_single_folder(folder, irfan):
 
         if result.returncode == 0 and output_pdf.exists() and output_pdf.stat().st_size > 0:
             return output_pdf
-    except Exception:
+
+        stderr = (result.stderr or "").strip()[-200:]
+        reason = f"返回码 {result.returncode}" + (f"：{stderr}" if stderr else "")
+        if result.returncode == 0:
+            reason = "IrfanView 返回成功但没有生成 PDF（检查 PDF 插件是否可用）"
+        _safe_print(f"❌ {folder.name}：{reason}")
+        return None
+    except Exception as e:
+        _safe_print(f"❌ {folder.name}：{e}")
         return None
     finally:
         if tmp_list:
@@ -376,13 +402,13 @@ class TUIProgressGrid:
         else:
             eta = ""
         
-        print(f"\n进度：{completed}/{self.total} ({percent:.1f}%){eta}")
+        _safe_print(f"\n进度：{completed}/{self.total} ({percent:.1f}%){eta}")
         print("-" * (self.grid_width * 2 + 5))
         
-        # 绘制网格
+        # 绘制网格（含 ✅/❌/⏳，必须走 _safe_print：重定向到 GBK 管道时不会崩）
         for i in range(0, self.total, self.grid_width):
             row = self.results[i:i + self.grid_width]
-            print(" ".join(f"{status}" for status in row))
+            _safe_print(" ".join(f"{status}" for status in row))
         
         print("-" * (self.grid_width * 2 + 5))
 
@@ -442,6 +468,18 @@ def convert_folder(raw):
 
         subdirs = subfolders_with_images(folder)
         if subdirs:
+            # 批量模式只处理子文件夹；若父文件夹顶层也有图片，它们不会进入任何 PDF。
+            # 静默丢弃会让用户以为全部转完了，这里明确提示。
+            top_images = [
+                p for p in folder.iterdir()
+                if p.is_file() and p.suffix.lower() in IMAGE_EXTS
+            ]
+            if top_images:
+                _safe_print(
+                    f"⚠ 注意：本文件夹顶层还有 {len(top_images)} 张图片，"
+                    "批量模式只处理子文件夹，这些图片将被跳过。"
+                )
+                print("   如需转换，请单独拖入一个只含这些图片的文件夹。")
             convert_folder_batch(folder, irfan)
             return
 
